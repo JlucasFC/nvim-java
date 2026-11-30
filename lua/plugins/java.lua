@@ -26,39 +26,29 @@ return {
     end,
   },
 
-  -- jdtls via Homebrew usando JAVA_HOME + lombok baixado manualmente
+  -- JDK do projeto via mise/JAVA_HOME/PATH; ferramentas via OpenJDK do Homebrew
   {
     "mfussenegger/nvim-jdtls",
     opts = function(_, opts)
-      local java_home = vim.env.JAVA_HOME
-      local java_bin = java_home and (java_home .. "/bin/java") or nil
-
-      if not java_bin or vim.fn.executable(java_bin) ~= 1 then
-        vim.notify("JAVA_HOME ausente ou invalido: configure um JDK valido", vim.log.levels.ERROR)
+      local java = require("config.java")
+      local tools = java.toolchain()
+      if not tools then
+        vim.notify("JDTLS/OpenJDK do Homebrew nao encontrados", vim.log.levels.ERROR)
         return
       end
 
-      local java_major
-      local release_file = java_home .. "/release"
-      if vim.fn.filereadable(release_file) == 1 then
-        for _, line in ipairs(vim.fn.readfile(release_file)) do
-          java_major = line:match('^JAVA_VERSION="(%d+)')
-          if java_major then
-            break
-          end
+      local function project_jdk(bufnr)
+        local fname = vim.api.nvim_buf_get_name(bufnr)
+        local root = opts.root_dir(fname) or vim.fs.dirname(fname) or vim.fn.getcwd()
+        local jdk = java.project_jdk(root)
+        if not jdk then
+          vim.notify("Nenhum JDK valido encontrado para " .. root, vim.log.levels.ERROR)
         end
-      end
-      if not java_major then
-        vim.notify("Nao foi possivel identificar a versao do JDK em " .. release_file, vim.log.levels.ERROR)
-        return
+        return jdk
       end
 
-      local cmd = {
-        "/usr/bin/env",
-        "JAVA_HOME=" .. java_home,
-        vim.fn.exepath("jdtls"),
-      }
-      local lombok_jar = vim.fn.expand("~/.local/share/nvim/lombok.jar")
+      local cmd = { tools.jdtls, "--java-executable", tools.jdk.bin }
+      local lombok_jar = vim.fn.stdpath("data") .. "/lombok.jar"
       local uv = vim.uv or vim.loop
 
       if uv.fs_stat(lombok_jar) then
@@ -95,16 +85,19 @@ return {
       end
 
       local function format_java(bufnr)
-        local config_dir = vim.fn.stdpath("config")
-        local classpath = config_dir
-          .. "/tools:/var/home/linuxbrew/.linuxbrew/opt/jdtls/libexec/plugins/*"
+        local jdk = project_jdk(bufnr)
+        if not jdk then
+          return
+        end
+        local formatter = vim.fn.stdpath("config") .. "/tools/JavaFormatter.java"
 
         local source = table.concat(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), "\n")
         local result = vim.system({
-          java_bin,
+          tools.jdk.bin,
           "-cp",
-          classpath,
-          "JavaFormatter",
+          tools.classpath,
+          formatter,
+          jdk.compliance,
         }, {
           stdin = source,
           text = true,
@@ -138,19 +131,28 @@ return {
       })
 
       opts.cmd = cmd
-      opts.settings = vim.tbl_deep_extend("force", opts.settings or {}, {
-        java = {
-          configuration = {
-            runtimes = {
-              {
-                name = "JavaSE-" .. java_major,
-                path = java_home,
-                default = true,
+      -- LazyVim chama este hook ao anexar o JDTLS a cada projeto.
+      opts.jdtls = function(config)
+        local jdk = project_jdk(0)
+        if not jdk then
+          return config
+        end
+        config.cmd_env = vim.tbl_extend("force", config.cmd_env or {}, { JAVA_HOME = jdk.home })
+        config.settings = vim.tbl_deep_extend("force", config.settings or {}, {
+          java = {
+            configuration = {
+              runtimes = {
+                {
+                  name = "JavaSE-" .. jdk.compliance,
+                  path = jdk.home,
+                  default = true,
+                },
               },
             },
           },
-        },
-      })
+        })
+        return config
+      end
     end,
   },
 }

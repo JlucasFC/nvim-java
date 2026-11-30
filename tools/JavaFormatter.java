@@ -18,9 +18,12 @@ public class JavaFormatter {
 
     Map<String, String> options = DefaultCodeFormatterConstants.getJavaConventionsSettings();
 
-    options.put(JavaCore.COMPILER_SOURCE, JavaCore.VERSION_25);
-    options.put(JavaCore.COMPILER_COMPLIANCE, JavaCore.VERSION_25);
-    options.put(JavaCore.COMPILER_CODEGEN_TARGET_PLATFORM, JavaCore.VERSION_25);
+    String javaVersion = args.length > 0 ? args[0] : System.getProperty("java.specification.version");
+    if (!JavaCore.isSupportedJavaVersion(javaVersion)) {
+      System.err.println("Unsupported Java version for formatter: " + javaVersion);
+      System.exit(1);
+    }
+    JavaCore.setComplianceOptions(javaVersion, options);
 
     options.put(DefaultCodeFormatterConstants.FORMATTER_LINE_SPLIT, "100");
     options.put(DefaultCodeFormatterConstants.FORMATTER_TAB_CHAR, JavaCore.SPACE);
