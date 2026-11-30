@@ -78,7 +78,6 @@ return {
           "^%.gradle$",
           "^%.settings$",
           "^bin$",
-          "^build$",
           "^%.classpath$",
           "^%.factorypath$",
           "^%.project$",
