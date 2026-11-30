@@ -26,17 +26,29 @@ return {
     end,
   },
 
-  -- jdtls via Homebrew usando Java 21 + lombok baixado manualmente
+  -- JDK do projeto via mise/JAVA_HOME/PATH; ferramentas via OpenJDK do Homebrew
   {
     "mfussenegger/nvim-jdtls",
     opts = function(_, opts)
-      local java21_home = "/var/home/linuxbrew/.linuxbrew/opt/openjdk@21/libexec"
-      local cmd = {
-        "/usr/bin/env",
-        "JAVA_HOME=" .. java21_home,
-        vim.fn.exepath("jdtls"),
-      }
-      local lombok_jar = vim.fn.expand("~/.local/share/nvim/lombok.jar")
+      local java = require("config.java")
+      local tools = java.toolchain()
+      if not tools then
+        vim.notify("JDTLS/OpenJDK do Homebrew nao encontrados", vim.log.levels.ERROR)
+        return
+      end
+
+      local function project_jdk(bufnr)
+        local fname = vim.api.nvim_buf_get_name(bufnr)
+        local root = opts.root_dir(fname) or vim.fs.dirname(fname) or vim.fn.getcwd()
+        local jdk = java.project_jdk(root)
+        if not jdk then
+          vim.notify("Nenhum JDK valido encontrado para " .. root, vim.log.levels.ERROR)
+        end
+        return jdk
+      end
+
+      local cmd = { tools.jdtls, "--java-executable", tools.jdk.bin }
+      local lombok_jar = vim.fn.stdpath("data") .. "/lombok.jar"
       local uv = vim.uv or vim.loop
 
       if uv.fs_stat(lombok_jar) then
@@ -72,6 +84,41 @@ return {
         end
       end
 
+      local function format_java(bufnr)
+        local jdk = project_jdk(bufnr)
+        if not jdk then
+          return
+        end
+        local formatter = vim.fn.stdpath("config") .. "/tools/JavaFormatter.java"
+
+        local source = table.concat(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), "\n")
+        local result = vim.system({
+          tools.jdk.bin,
+          "-cp",
+          tools.classpath,
+          formatter,
+          jdk.compliance,
+        }, {
+          stdin = source,
+          text = true,
+        }):wait()
+
+        if result.code ~= 0 then
+          vim.notify(
+            "Falha ao formatar Java: " .. (result.stderr or "erro desconhecido"),
+            vim.log.levels.ERROR
+          )
+          return
+        end
+
+        if not result.stdout or result.stdout == "" or result.stdout == source then
+          return
+        end
+
+        local formatted = vim.split(result.stdout:gsub("\r\n", "\n"), "\n", { plain = true })
+        vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, formatted)
+      end
+
       local group = vim.api.nvim_create_augroup("java_save_actions", { clear = true })
       vim.api.nvim_create_autocmd("BufWritePre", {
         group = group,
@@ -79,23 +126,33 @@ return {
         callback = function(event)
           fix_missing_semicolons(event.buf)
           organize_imports(event.buf)
+          format_java(event.buf)
         end,
       })
 
       opts.cmd = cmd
-      opts.settings = vim.tbl_deep_extend("force", opts.settings or {}, {
-        java = {
-          configuration = {
-            runtimes = {
-              {
-                name = "JavaSE-21",
-                path = java21_home,
-                default = true,
+      -- LazyVim chama este hook ao anexar o JDTLS a cada projeto.
+      opts.jdtls = function(config)
+        local jdk = project_jdk(0)
+        if not jdk then
+          return config
+        end
+        config.cmd_env = vim.tbl_extend("force", config.cmd_env or {}, { JAVA_HOME = jdk.home })
+        config.settings = vim.tbl_deep_extend("force", config.settings or {}, {
+          java = {
+            configuration = {
+              runtimes = {
+                {
+                  name = "JavaSE-" .. jdk.compliance,
+                  path = jdk.home,
+                  default = true,
+                },
               },
             },
           },
-        },
-      })
+        })
+        return config
+      end
     end,
   },
 }
